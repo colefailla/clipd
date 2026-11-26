@@ -9,12 +9,13 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/colefailla/clipd/internal/clipboard"
 	"github.com/colefailla/clipd/internal/protocol"
 )
 
-func TestExchangePingRequiresTheExactPong(t *testing.T) {
+func TestPingReplyRequiresTheExactPong(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -41,12 +42,15 @@ func TestExchangePingRequiresTheExactPong(t *testing.T) {
 				}
 			}()
 
-			err := exchangePing(client)
+			if err := client.SetDeadline(time.Now().Add(pingTimeout)); err != nil {
+				t.Fatal(err)
+			}
+			err := pingReply(client)
 			if tc.ok && err != nil {
-				t.Fatalf("exchangePing: %v", err)
+				t.Fatalf("pingReply: %v", err)
 			}
 			if !tc.ok && err == nil {
-				t.Fatal("exchangePing accepted an inexact response")
+				t.Fatal("pingReply accepted an inexact response")
 			}
 		})
 	}

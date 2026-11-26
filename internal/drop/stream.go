@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// Completion is sent only after tar exits successfully. Old archive requests
-// retain their original meaning; streaming requests require this trailer.
+// Completion marks the end of a streaming archive. The sender writes it only
+// after tar succeeds.
 const Completion = "clipd:complete:v2\n"
 
 // completedArchive accepts tar's zero padding followed by exactly one trailer

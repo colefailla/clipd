@@ -432,11 +432,6 @@ func safeName(raw string) (string, error) {
 	if !utf8.ValidString(name) {
 		return "", fmt.Errorf("drop: archive entry %q has a filename that is not valid UTF-8", shortName(raw))
 	}
-	if strings.ContainsRune(name, filepath.Separator) {
-		// Unreachable after Base, and checked anyway: this is the invariant
-		// the whole package rests on, and it costs one comparison to assert.
-		return "", fmt.Errorf("drop: archive entry %q resolved to a path", shortName(raw))
-	}
 	// Control characters are refused rather than escaped on output. The name
 	// is both written to disk and echoed back to the sender's terminal in the
 	// acknowledgement, where an embedded newline forges a second response line

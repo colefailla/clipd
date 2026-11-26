@@ -60,13 +60,6 @@ func PingContext(ctx context.Context, network, address string) error {
 	return nil
 }
 
-func exchangePing(conn net.Conn) error {
-	if err := conn.SetDeadline(time.Now().Add(pingTimeout)); err != nil {
-		return err
-	}
-	return pingReply(conn)
-}
-
 func pingReply(conn net.Conn) error {
 	if _, err := conn.Write(protocol.Ping); err != nil {
 		return err
@@ -193,11 +186,8 @@ const (
 
 // probeSocket decides whether a socket file has a clipd daemon behind it.
 //
-// Retried, and the last attempt is what counts, because a single dial is not a
-// reliable answer: on Darwin a socket whose owner has just exited can still
-// accept a connection for a moment, which reports a live daemon that is already
-// gone and leaves the new one refusing to start. A genuinely dead socket
-// refuses every later attempt, so the last one is the honest one.
+// Retry quick failures because Darwin can briefly accept a connection after
+// the listener exits.
 func probeSocket(path string) socketState {
 	state := socketDead
 	for attempt := 0; attempt < probeAttempts; attempt++ {

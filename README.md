@@ -99,8 +99,8 @@ Exit any old remote shell and open a new connection:
 ssh <host>
 ```
 
-If you use SSH connection sharing, first run `ssh -O exit <host>` locally.
-This closes the shared connection and its sessions.
+If you use SSH connection sharing, [close the shared connection](#leftover-sockets)
+before reconnecting.
 
 **In the new remote shell:**
 
@@ -291,7 +291,8 @@ On the receiving computer, run this for each host:
 clipd setup <host>
 ```
 
-Then open a new SSH connection as described in [setup](#set-up-a-remote-host).
+If you use SSH connection sharing, [close the shared connection](#leftover-sockets)
+first. Then open a new SSH connection as described in [setup](#set-up-a-remote-host).
 Installing a local binary does not update functions already installed remotely.
 Older functions that cannot send streaming archives will ask you to rerun setup.
 
@@ -332,8 +333,9 @@ Re-running setup applies the same check. A listener that accepts connections
 is preserved even if the receiving daemon is unavailable. On macOS remotes,
 `nc`'s silent failure is a heuristic for refusal; see [SECURITY.md](SECURITY.md).
 
-If you use connection sharing, close the old connection with
-`ssh -O exit <host>` before reconnecting. This closes its shared sessions too.
+If you use SSH connection sharing, run `ssh -O exit <host>` on the receiving
+computer before reconnecting. This closes the shared connection and all its
+sessions.
 
 ### Optional server setting
 
