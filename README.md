@@ -394,7 +394,8 @@ versions are not supported.
 
 Setup writes a marked function block into `~/.bashrc`, `~/.zshrc` or `~/.profile`
 on the remote host and a marked forward block into your local `~/.ssh/config`.
-Running setup again replaces those blocks while preserving surrounding content.
+Running setup again replaces the marked blocks. The local forward block stays
+in place, preserving the scope of any following SSH settings.
 The first backup of each existing file is kept with a `.clipd-backup` suffix.
 It is a recovery copy from before the first change, not a current snapshot.
 

@@ -32,9 +32,9 @@ Setup connects to the host, checks for nc or socat, and writes:
   Locally:      a block in ~/.ssh/config that forwards the host's socket
                 to the local clipd socket.
 
-Running setup again replaces the marked clipd blocks and leaves the rest
-of each file alone. Existing files are backed up to .clipd-backup files
-before the first change.
+Running setup again replaces the marked clipd blocks. The local SSH block
+stays in place, preserving the scope of following settings. Existing files
+are backed up to .clipd-backup files before the first change.
 
 <host> can be an SSH alias, hostname, IPv4 address or user@host. Use the same
 name you use when connecting. If you connect by two names, set up both.

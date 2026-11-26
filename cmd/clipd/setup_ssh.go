@@ -123,7 +123,8 @@ func installSSHConfig(ctx context.Context, destination, block string) (path stri
 	}
 
 	start, end := sshMarkers(destination)
-	stripped, err := stripBlock(string(existing), start, end)
+	content := string(existing)
+	blockStartAt, blockEndAt, err := managedBlockRange(content, start, end)
 	if err != nil {
 		return path, false, fmt.Errorf("%s: %w", path, err)
 	}
@@ -131,19 +132,32 @@ func installSSHConfig(ctx context.Context, destination, block string) (path stri
 	// can only be one, it names some host this run may not be for, and leaving
 	// it would forward the same socket twice — which fails at connect time with
 	// "remote port forwarding failed" and no clue as to the cause.
-	stripped, err = stripBlock(stripped, blockStart, blockEnd)
+	legacyStart, legacyEnd, err := managedBlockRange(content, blockStart, blockEnd)
 	if err != nil {
 		return path, false, fmt.Errorf("%s: %w", path, err)
 	}
+	if legacyStart >= 0 {
+		if blockStartAt >= 0 && blockStartAt < legacyEnd && legacyStart < blockEndAt {
+			return path, false, fmt.Errorf("%s: overlapping clipd blocks; fix the markers by hand", path)
+		}
+		content = content[:legacyStart] + content[legacyEnd:]
+		if blockStartAt >= legacyEnd {
+			blockStartAt -= legacyEnd - legacyStart
+			blockEndAt -= legacyEnd - legacyStart
+		}
+	}
 
-	updated := stripped
-	if updated != "" && !strings.HasSuffix(updated, "\n") {
-		updated += "\n"
+	var updated string
+	if blockStartAt >= 0 {
+		// Keep the Host * reset ahead of any directives that follow the block.
+		updated = content[:blockStartAt] + block + content[blockEndAt:]
+	} else {
+		updated = strings.TrimRight(content, "\n")
+		if updated != "" {
+			updated += "\n\n"
+		}
+		updated += block
 	}
-	if updated != "" {
-		updated += "\n"
-	}
-	updated += block
 
 	if string(existing) == updated {
 		return path, false, nil
@@ -264,38 +278,32 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// stripBlock removes a previously managed block, markers included.
+// managedBlockRange returns the byte range of a managed block, including the
+// marker lines, or (-1, -1) if the block is absent.
 //
 // Exactly zero or one complete block is accepted. Reversed, nested, duplicate,
 // or unmatched markers mean the file was edited by hand or corrupted; refusing
 // it is safer than guessing which surrounding lines belong to the user.
-func stripBlock(s, start, end string) (string, error) {
-	var out []string
-	inside := false
-	seen := false
-	for _, line := range strings.Split(s, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == start {
-			if inside || seen {
-				return "", fmt.Errorf("found duplicate or nested %q; fix the clipd block by hand", start)
+func managedBlockRange(s, start, end string) (from, to int, err error) {
+	from, to = -1, -1
+	offset := 0
+	for line := range strings.SplitAfterSeq(s, "\n") {
+		switch strings.TrimSpace(line) {
+		case start:
+			if from >= 0 {
+				return -1, -1, fmt.Errorf("found duplicate or nested %q; fix the clipd block by hand", start)
 			}
-			inside = true
-			continue
-		}
-		if trimmed == end {
-			if !inside {
-				return "", fmt.Errorf("found %q before a matching %q; fix the clipd block by hand", end, start)
+			from = offset
+		case end:
+			if from < 0 || to >= 0 {
+				return -1, -1, fmt.Errorf("found %q without an open %q; fix the clipd block by hand", end, start)
 			}
-			inside = false
-			seen = true
-			continue
+			to = offset + len(line)
 		}
-		if !inside {
-			out = append(out, line)
-		}
+		offset += len(line)
 	}
-	if inside {
-		return "", fmt.Errorf("found %q with no matching %q; fix the clipd block by hand", start, end)
+	if from >= 0 && to < 0 {
+		return -1, -1, fmt.Errorf("found %q with no matching %q; fix the clipd block by hand", start, end)
 	}
-	return strings.TrimRight(strings.Join(out, "\n"), "\n"), nil
+	return from, to, nil
 }

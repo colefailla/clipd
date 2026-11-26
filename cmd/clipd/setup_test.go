@@ -596,42 +596,37 @@ func TestShellFunctionOnlySendsCompleteArchives(t *testing.T) {
 	}
 }
 
-func TestStripBlockRemovesAManagedSection(t *testing.T) {
+func TestManagedBlockRangeFindsOnlyTheManagedSection(t *testing.T) {
 	t.Parallel()
 
 	start, end := sshMarkers("debian")
-	give := "Host other\n  User someone\n\n" +
-		start + "\nHost debian\n  RemoteForward \"/home/c/.clipd/socket\" \"/Users/c/.clipd.sock\"\n" + end + "\n\nHost third\n  User x\n"
-	got, err := stripBlock(give, start, end)
+	before := "Host other\n  User someone\n\n"
+	block := start + "\nHost debian\n  RemoteForward \"/home/c/.clipd/socket\" \"/Users/c/.clipd.sock\"\n" + end + "\n"
+	give := before + block + "\nHost third\n  User x\n"
+	from, to, err := managedBlockRange(give, start, end)
 	if err != nil {
-		t.Fatalf("stripBlock: %v", err)
+		t.Fatal(err)
 	}
-
-	if strings.Contains(got, "RemoteForward") || strings.Contains(got, start) {
-		t.Errorf("the managed block survived:\n%s", got)
-	}
-	for _, want := range []string{"Host other", "Host third"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("stripBlock removed unrelated content %q:\n%s", want, got)
-		}
+	if from != len(before) || to != len(before)+len(block) {
+		t.Errorf("managed block range = [%d:%d], want [%d:%d]", from, to, len(before), len(before)+len(block))
 	}
 }
 
-func TestStripBlockLeavesUnmanagedFilesAlone(t *testing.T) {
+func TestManagedBlockRangeReportsNoBlockInUnmanagedFiles(t *testing.T) {
 	t.Parallel()
 
 	start, end := sshMarkers("debian")
 	give := "Host debian\n  User cole\n  RemoteForward mine:yours"
-	got, err := stripBlock(give, start, end)
+	from, to, err := managedBlockRange(give, start, end)
 	if err != nil {
-		t.Fatalf("stripBlock: %v", err)
+		t.Fatal(err)
 	}
-	if got != give {
-		t.Errorf("stripBlock changed an unmanaged file:\n%s", got)
+	if from != -1 || to != -1 {
+		t.Errorf("managed block range = [%d:%d], want no block", from, to)
 	}
 }
 
-func TestStripBlockRefusesMalformedMarkerOrder(t *testing.T) {
+func TestManagedBlockRangeRefusesMalformedMarkerOrder(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]string{
@@ -647,8 +642,8 @@ func TestStripBlockRefusesMalformedMarkerOrder(t *testing.T) {
 		name, content := name, content
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, err := stripBlock(content, blockStart, blockEnd); err == nil {
-				t.Fatalf("stripBlock accepted malformed markers:\n%s", content)
+			if _, _, err := managedBlockRange(content, blockStart, blockEnd); err == nil {
+				t.Fatalf("managedBlockRange accepted malformed markers:\n%s", content)
 			}
 		})
 	}
@@ -799,6 +794,58 @@ func TestInstallSSHConfigIsIdempotent(t *testing.T) {
 	}
 	if n := strings.Count(string(data), start); n != 1 {
 		t.Errorf("the config holds %d managed blocks, want 1:\n%s", n, data)
+	}
+}
+
+func TestInstallSSHConfigUpdatesBlockInPlace(t *testing.T) {
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("ssh is unavailable")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".ssh")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config")
+	oldBlock, err := sshBlockFor("server", "alice", "/home/alice/.clipd/old", "/local/socket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newBlock, err := sshBlockFor("server", "alice", "/home/alice/.clipd/socket", "/local/socket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := "Host work\n  HostName work.invalid\n\n"
+	after := "\n  ServerAliveInterval 42\n\n# Keep trailing whitespace\n\n"
+	if err := os.WriteFile(path, []byte(before+oldBlock+after), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, err := installSSHConfig(t.Context(), "server", newBlock); err != nil || !changed {
+		t.Fatalf("update: changed=%v, err=%v", changed, err)
+	}
+	for _, tc := range []struct{ host, setting string }{
+		{"unrelated.invalid", "serveraliveinterval 42"},
+		{"alice@server", "remoteforward /home/alice/.clipd/socket /local/socket"},
+	} {
+		out, err := exec.Command(ssh, "-G", "-F", path, tc.host).Output()
+		if err != nil {
+			t.Fatalf("ssh -G %s: %v", tc.host, err)
+		}
+		if !strings.Contains("\n"+string(out), "\n"+tc.setting+"\n") {
+			t.Errorf("ssh -G %s did not report %q", tc.host, tc.setting)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := before + newBlock + after; string(data) != want {
+		t.Errorf("updated config = %q, want %q", data, want)
+	}
+	if _, changed, err := installSSHConfig(t.Context(), "server", newBlock); err != nil || changed {
+		t.Errorf("repeat update: changed=%v, err=%v", changed, err)
 	}
 }
 
@@ -1103,15 +1150,15 @@ func TestSSHBlockQuotesAndEscapes(t *testing.T) {
 	}
 }
 
-// TestStripBlockRefusesAnUnmatchedMarker: the previous version skipped from a
+// TestManagedBlockRangeRefusesAnUnmatchedMarker: the previous version skipped from a
 // start marker to the end of the file looking for a close that was not there,
 // so a half-deleted block took the rest of ~/.ssh/config with it.
-func TestStripBlockRefusesAnUnmatchedMarker(t *testing.T) {
+func TestManagedBlockRangeRefusesAnUnmatchedMarker(t *testing.T) {
 	t.Parallel()
 
 	content := "Host keep\n  User me\n" + blockStart + "\nHost gone\n"
-	if _, err := stripBlock(content, blockStart, blockEnd); err == nil {
-		t.Error("stripBlock accepted an unmatched start marker")
+	if _, _, err := managedBlockRange(content, blockStart, blockEnd); err == nil {
+		t.Error("managedBlockRange accepted an unmatched start marker")
 	}
 }
 
@@ -1169,7 +1216,7 @@ func TestLegacyUnhostedBlockIsReplaced(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if strings.Contains(string(data), "old:old") {
+	if strings.Contains(string(data), blockStart) || strings.Contains(string(data), "/home/c/.clipd/socket") {
 		t.Errorf("the legacy block survived, forwarding the socket twice:\n%s", data)
 	}
 	if !strings.Contains(string(data), "/home/c/.clipd/new") {
