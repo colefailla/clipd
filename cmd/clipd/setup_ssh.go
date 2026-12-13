@@ -122,35 +122,26 @@ func installSSHConfig(ctx context.Context, destination, block string) (path stri
 		return path, false, fmt.Errorf("read %s: %w", path, err)
 	}
 
-	start, end := sshMarkers(destination)
 	content := string(existing)
-	blockStartAt, blockEndAt, err := managedBlockRange(content, start, end)
+	blocks, err := managedBlocks(content)
 	if err != nil {
 		return path, false, fmt.Errorf("%s: %w", path, err)
 	}
-	// Also drop a block from before the markers carried a destination. There
-	// can only be one, it names some host this run may not be for, and leaving
-	// it would forward the same socket twice — which fails at connect time with
-	// "remote port forwarding failed" and no clue as to the cause.
-	legacyStart, legacyEnd, err := managedBlockRange(content, blockStart, blockEnd)
-	if err != nil {
-		return path, false, fmt.Errorf("%s: %w", path, err)
-	}
-	if legacyStart >= 0 {
-		if blockStartAt >= 0 && blockStartAt < legacyEnd && legacyStart < blockEndAt {
-			return path, false, fmt.Errorf("%s: overlapping clipd blocks; fix the markers by hand", path)
-		}
-		content = content[:legacyStart] + content[legacyEnd:]
-		if blockStartAt >= legacyEnd {
-			blockStartAt -= legacyEnd - legacyStart
-			blockEndAt -= legacyEnd - legacyStart
+	start, _ := sshMarkers(destination)
+	current, found := blocks[start]
+	// Remove the pre-destination block to avoid forwarding the same socket twice.
+	if legacy, ok := blocks[blockStart]; ok {
+		content = content[:legacy.from] + content[legacy.to:]
+		if current.from >= legacy.to {
+			current.from -= legacy.to - legacy.from
+			current.to -= legacy.to - legacy.from
 		}
 	}
 
 	var updated string
-	if blockStartAt >= 0 {
+	if found {
 		// Keep the Host * reset ahead of any directives that follow the block.
-		updated = content[:blockStartAt] + block + content[blockEndAt:]
+		updated = content[:current.from] + block + content[current.to:]
 	} else {
 		updated = strings.TrimRight(content, "\n")
 		if updated != "" {
@@ -278,32 +269,37 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// managedBlockRange returns the byte range of a managed block, including the
-// marker lines, or (-1, -1) if the block is absent.
-//
-// Exactly zero or one complete block is accepted. Reversed, nested, duplicate,
-// or unmatched markers mean the file was edited by hand or corrupted; refusing
-// it is safer than guessing which surrounding lines belong to the user.
-func managedBlockRange(s, start, end string) (from, to int, err error) {
-	from, to = -1, -1
-	offset := 0
-	for line := range strings.SplitAfterSeq(s, "\n") {
-		switch strings.TrimSpace(line) {
-		case start:
-			if from >= 0 {
-				return -1, -1, fmt.Errorf("found duplicate or nested %q; fix the clipd block by hand", start)
+type blockRange struct{ from, to int }
+
+// Validate every destination together so replacing one block cannot swallow
+// another host's settings. Ranges include both marker lines.
+func managedBlocks(s string) (map[string]blockRange, error) {
+	blocks := make(map[string]blockRange)
+	var start, end string
+	var from, offset int
+	for raw := range strings.SplitAfterSeq(s, "\n") {
+		line := strings.TrimSpace(raw)
+		switch {
+		case line == blockStart || strings.HasPrefix(line, sshStartPrefix) && strings.HasSuffix(line, sshStartSuffix):
+			if _, seen := blocks[line]; seen || start != "" {
+				return nil, fmt.Errorf("duplicate or nested %q; fix the clipd markers by hand", line)
 			}
-			from = offset
-		case end:
-			if from < 0 || to >= 0 {
-				return -1, -1, fmt.Errorf("found %q without an open %q; fix the clipd block by hand", end, start)
+			start, from = line, offset
+			end = blockEnd
+			if line != blockStart {
+				_, end = sshMarkers(strings.TrimSuffix(strings.TrimPrefix(line, sshStartPrefix), sshStartSuffix))
 			}
-			to = offset + len(line)
+		case line == blockEnd || strings.HasPrefix(line, sshEndPrefix) && strings.HasSuffix(line, sshEndSuffix):
+			if line != end {
+				return nil, fmt.Errorf("unexpected %q; fix the clipd markers by hand", line)
+			}
+			blocks[start] = blockRange{from, offset + len(raw)}
+			start, end = "", ""
 		}
-		offset += len(line)
+		offset += len(raw)
 	}
-	if from >= 0 && to < 0 {
-		return -1, -1, fmt.Errorf("found %q with no matching %q; fix the clipd block by hand", start, end)
+	if start != "" {
+		return nil, fmt.Errorf("found %q with no matching %q; fix the clipd markers by hand", start, end)
 	}
-	return from, to, nil
+	return blocks, nil
 }

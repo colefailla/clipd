@@ -24,13 +24,17 @@ import (
 // cannot: setup is run once per destination and every destination needs its own
 // block, so there the markers carry the destination. See sshMarkers.
 const (
-	blockStart = "# >>> clipd >>>"
-	blockEnd   = "# <<< clipd <<<"
+	blockStart     = "# >>> clipd >>>"
+	blockEnd       = "# <<< clipd <<<"
+	sshStartPrefix = "# >>> clipd: "
+	sshStartSuffix = " >>>"
+	sshEndPrefix   = "# <<< clipd: "
+	sshEndSuffix   = " <<<"
 )
 
 // sshMarkers keys local blocks by the destination spelling supplied to setup.
 func sshMarkers(destination string) (start, end string) {
-	return "# >>> clipd: " + destination + " >>>", "# <<< clipd: " + destination + " <<<"
+	return sshStartPrefix + destination + sshStartSuffix, sshEndPrefix + destination + sshEndSuffix
 }
 
 // cmdSetup configures a remote host to talk to this daemon.

@@ -603,10 +603,11 @@ func TestManagedBlockRangeFindsOnlyTheManagedSection(t *testing.T) {
 	before := "Host other\n  User someone\n\n"
 	block := start + "\nHost debian\n  RemoteForward \"/home/c/.clipd/socket\" \"/Users/c/.clipd.sock\"\n" + end + "\n"
 	give := before + block + "\nHost third\n  User x\n"
-	from, to, err := managedBlockRange(give, start, end)
+	blocks, err := managedBlocks(give)
 	if err != nil {
 		t.Fatal(err)
 	}
+	from, to := blocks[start].from, blocks[start].to
 	if from != len(before) || to != len(before)+len(block) {
 		t.Errorf("managed block range = [%d:%d], want [%d:%d]", from, to, len(before), len(before)+len(block))
 	}
@@ -615,14 +616,13 @@ func TestManagedBlockRangeFindsOnlyTheManagedSection(t *testing.T) {
 func TestManagedBlockRangeReportsNoBlockInUnmanagedFiles(t *testing.T) {
 	t.Parallel()
 
-	start, end := sshMarkers("debian")
 	give := "Host debian\n  User cole\n  RemoteForward mine:yours"
-	from, to, err := managedBlockRange(give, start, end)
+	blocks, err := managedBlocks(give)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if from != -1 || to != -1 {
-		t.Errorf("managed block range = [%d:%d], want no block", from, to)
+	if len(blocks) != 0 {
+		t.Errorf("unexpected blocks: %v", blocks)
 	}
 }
 
@@ -642,8 +642,8 @@ func TestManagedBlockRangeRefusesMalformedMarkerOrder(t *testing.T) {
 		name, content := name, content
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if _, _, err := managedBlockRange(content, blockStart, blockEnd); err == nil {
-				t.Fatalf("managedBlockRange accepted malformed markers:\n%s", content)
+			if _, err := managedBlocks(content); err == nil {
+				t.Fatalf("managedBlocks accepted malformed markers:\n%s", content)
 			}
 		})
 	}
@@ -794,6 +794,39 @@ func TestInstallSSHConfigIsIdempotent(t *testing.T) {
 	}
 	if n := strings.Count(string(data), start); n != 1 {
 		t.Errorf("the config holds %d managed blocks, want 1:\n%s", n, data)
+	}
+}
+
+func TestInstallSSHConfigRefusesOverlappingHosts(t *testing.T) {
+	start, end := sshMarkers("server")
+	otherStart, otherEnd := sshMarkers("other")
+	for name, lines := range map[string][]string{
+		"nested":         {start, otherStart, "Host other", otherEnd, end},
+		"crossed":        {start, otherStart, end, otherEnd},
+		"legacy":         {blockStart, otherStart, otherEnd, blockEnd},
+		"unclosed other": {otherStart, start, end},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			if err := os.Mkdir(filepath.Join(home, ".ssh"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(home, ".ssh", "config")
+			original := strings.Join(lines, "\n") + "\n"
+			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := installSSHConfig(t.Context(), "server", start+"\nHost server\n"+end+"\n"); err == nil {
+				t.Fatal("accepted overlapping blocks")
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != original {
+				t.Fatalf("config changed: %q, %v", data, err)
+			}
+			if _, err := os.Stat(path + ".clipd-backup"); !os.IsNotExist(err) {
+				t.Fatalf("unexpected backup: %v", err)
+			}
+		})
 	}
 }
 
@@ -1157,8 +1190,8 @@ func TestManagedBlockRangeRefusesAnUnmatchedMarker(t *testing.T) {
 	t.Parallel()
 
 	content := "Host keep\n  User me\n" + blockStart + "\nHost gone\n"
-	if _, _, err := managedBlockRange(content, blockStart, blockEnd); err == nil {
-		t.Error("managedBlockRange accepted an unmatched start marker")
+	if _, err := managedBlocks(content); err == nil {
+		t.Error("managedBlocks accepted an unmatched start marker")
 	}
 }
 
