@@ -39,4 +39,4 @@ clipboard and send you files. Only set up accounts you trust.
 
 [Updating](guides/install.md#updating) · [Uninstall](guides/install.md#uninstall) · [How it works](guides/internals.md) · [Security](SECURITY.md)
 
-[MIT](LICENSE) · Inspired by [wincent/clipper](https://github.com/wincent/clipper).
+[MIT](LICENSE)
