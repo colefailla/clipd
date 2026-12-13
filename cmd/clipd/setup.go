@@ -133,7 +133,7 @@ func cmdSetup(ctx context.Context, e *env, g *globalOptions, args []string) int 
 		fmt.Fprintf(e.stdout, "\nRemoved the stale remote socket.\n")
 	}
 
-	_, changed, err := installSSHConfig(ctx, destination, sshBlock)
+	_, changed, err := installSSHConfig(ctx, destination, sshBlock, remoteSocket, localSocket)
 	if err != nil {
 		// Setup cannot roll back the remote edit when the local update fails.
 		return failf(e, exitFailure,

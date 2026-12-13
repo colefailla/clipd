@@ -101,7 +101,7 @@ func sshBlockFor(destination, account, remoteSocket, localSocket string) (string
 
 // installSSHConfig replaces one destination's managed block and preserves the
 // first backup. Existing config symlinks are retained by updating their targets.
-func installSSHConfig(ctx context.Context, destination, block string) (path string, changed bool, err error) {
+func installSSHConfig(ctx context.Context, destination, block, remoteSocket, localSocket string) (path string, changed bool, err error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", false, fmt.Errorf("locate home directory: %w", err)
@@ -150,11 +150,12 @@ func installSSHConfig(ctx context.Context, destination, block string) (path stri
 		updated += block
 	}
 
+	// Settings outside an unchanged block can prevent its Match from applying.
+	if err := verifySSHConfig(ctx, updated, destination, remoteSocket, localSocket); err != nil {
+		return path, false, err
+	}
 	if string(existing) == updated {
 		return path, false, nil
-	}
-	if err := verifySSHConfig(ctx, updated, destination); err != nil {
-		return path, false, err
 	}
 	// Retain the first pre-clipd backup across repeated setup runs.
 	backup := path + ".clipd-backup"
@@ -206,9 +207,9 @@ func resolvedWritePath(path string) (string, error) {
 	return target, nil
 }
 
-// verifySSHConfig checks client-side parsing with ssh -G. It cannot verify
-// forwarding or server policy. If validation cannot be started, setup proceeds.
-func verifySSHConfig(ctx context.Context, content, destination string) error {
+// ssh -G checks the effective client settings, not sshd policy or socket creation.
+// If validation cannot be started, setup proceeds.
+func verifySSHConfig(ctx context.Context, content, destination, remoteSocket, localSocket string) error {
 	f, err := os.CreateTemp("", "clipd-sshcheck-*")
 	if err != nil {
 		return nil
@@ -227,7 +228,8 @@ func verifySSHConfig(ctx context.Context, content, destination string) error {
 	cmd := exec.CommandContext(ctx, "ssh", "-G", "-F", f.Name(), destination)
 	stderr := &capWriter{max: maxProbeOutput}
 	cmd.Stderr = stderr
-	cmd.Stdout = &capWriter{max: maxProbeOutput}
+	stdout := &capWriter{max: maxProbeOutput}
+	cmd.Stdout = stdout
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
 			return nil
@@ -238,7 +240,15 @@ func verifySSHConfig(ctx context.Context, content, destination string) error {
 		}
 		return fmt.Errorf("the generated SSH configuration would not parse: %s", msg)
 	}
-	return nil
+	// ssh -G prints expanded, unquoted paths, which may contain spaces.
+	want := "remoteforward " + remoteSocket + " " + localSocket
+	if strings.Contains("\n"+stdout.String(), "\n"+want+"\n") {
+		return nil
+	}
+	if stdout.b.Len() == maxProbeOutput {
+		return fmt.Errorf("ssh -G output for %s was too large to verify the clipd forward", destination)
+	}
+	return fmt.Errorf("ssh -G for %s did not include the expected clipd RemoteForward. Place the host's User setting before the clipd block and check ClearAllForwardings", destination)
 }
 
 // writeFileAtomic replaces a file using a temporary in the same directory.

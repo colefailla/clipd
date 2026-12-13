@@ -765,6 +765,16 @@ func testInstallScriptSocket(t *testing.T, shell, binary, state string) {
 
 // TestInstallSSHConfigIsIdempotent cannot be parallel: it points HOME at a
 // temp directory, which is process-wide state.
+const (
+	testRemoteSocket = "/home/c/.clipd/socket"
+	testLocalSocket  = "/Users/c/.clipd.sock"
+)
+
+func testSSHBlock(host string) string {
+	start, end := sshMarkers(host)
+	return start + "\nHost " + host + "\n  RemoteForward " + testRemoteSocket + " " + testLocalSocket + "\n" + end + "\n"
+}
+
 func TestInstallSSHConfigIsIdempotent(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -772,7 +782,7 @@ func TestInstallSSHConfigIsIdempotent(t *testing.T) {
 	start, end := sshMarkers("debian")
 	block := start + "\nHost debian\n  RemoteForward \"/home/c/.clipd/socket\" \"/Users/c/.clipd.sock\"\n" + end + "\n"
 
-	path, changed, err := installSSHConfig(t.Context(), "debian", block)
+	path, changed, err := installSSHConfig(t.Context(), "debian", block, testRemoteSocket, testLocalSocket)
 	if err != nil {
 		t.Fatalf("first install: %v", err)
 	}
@@ -780,7 +790,7 @@ func TestInstallSSHConfigIsIdempotent(t *testing.T) {
 		t.Error("the first install reported no change")
 	}
 
-	_, changed, err = installSSHConfig(t.Context(), "debian", block)
+	_, changed, err = installSSHConfig(t.Context(), "debian", block, testRemoteSocket, testLocalSocket)
 	if err != nil {
 		t.Fatalf("second install: %v", err)
 	}
@@ -817,7 +827,7 @@ func TestInstallSSHConfigRefusesOverlappingHosts(t *testing.T) {
 			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := installSSHConfig(t.Context(), "server", start+"\nHost server\n"+end+"\n"); err == nil {
+			if _, _, err := installSSHConfig(t.Context(), "server", testSSHBlock("server"), testRemoteSocket, testLocalSocket); err == nil {
 				t.Fatal("accepted overlapping blocks")
 			}
 			if data, err := os.ReadFile(path); err != nil || string(data) != original {
@@ -827,6 +837,43 @@ func TestInstallSSHConfigRefusesOverlappingHosts(t *testing.T) {
 				t.Fatalf("unexpected backup: %v", err)
 			}
 		})
+	}
+}
+
+func TestInstallSSHConfigChecksEffectiveForward(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh unavailable")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".ssh", "config")
+	const remote, local = "/home/100% real/.clipd/socket", "/my socket"
+	block, err := sshBlockFor("server", "clipd-fixture", remote, local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := "Host server\n  User clipd-fixture\n  RemoteForward /other /elsewhere\n"
+	for _, previous := range []string{block, strings.Replace(block, local, "/old", 1)} {
+		original := previous + host
+		if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, changed, err := installSSHConfig(t.Context(), "server", block, remote, local)
+		if err == nil || changed || !strings.Contains(err.Error(), "User") {
+			t.Fatalf("late User setting: changed=%v, err=%v", changed, err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != original {
+			t.Fatalf("modified config: %q, %v", got, err)
+		}
+	}
+	if err := os.WriteFile(path, []byte(host), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, changed, err := installSSHConfig(t.Context(), "server", block, remote, local); err != nil || !changed {
+		t.Fatalf("valid forward: changed=%v, err=%v", changed, err)
 	}
 }
 
@@ -850,12 +897,12 @@ func TestInstallSSHConfigUpdatesBlockInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := "Host work\n  HostName work.invalid\n\n"
+	before := "Host work\n  HostName work.invalid\n\nHost server\n  User alice\n\n"
 	after := "\n  ServerAliveInterval 42\n\n# Keep trailing whitespace\n\n"
 	if err := os.WriteFile(path, []byte(before+oldBlock+after), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, changed, err := installSSHConfig(t.Context(), "server", newBlock); err != nil || !changed {
+	if _, changed, err := installSSHConfig(t.Context(), "server", newBlock, "/home/alice/.clipd/socket", "/local/socket"); err != nil || !changed {
 		t.Fatalf("update: changed=%v, err=%v", changed, err)
 	}
 	for _, tc := range []struct{ host, setting string }{
@@ -877,7 +924,7 @@ func TestInstallSSHConfigUpdatesBlockInPlace(t *testing.T) {
 	if want := before + newBlock + after; string(data) != want {
 		t.Errorf("updated config = %q, want %q", data, want)
 	}
-	if _, changed, err := installSSHConfig(t.Context(), "server", newBlock); err != nil || changed {
+	if _, changed, err := installSSHConfig(t.Context(), "server", newBlock, "/home/alice/.clipd/socket", "/local/socket"); err != nil || changed {
 		t.Errorf("repeat update: changed=%v, err=%v", changed, err)
 	}
 }
@@ -900,7 +947,7 @@ func TestInstallSSHConfigPreservesAndBacksUp(t *testing.T) {
 
 	start, end := sshMarkers("debian")
 	block := start + "\nHost debian\n  RemoteForward \"/home/c/.clipd/socket\" \"/Users/c/.clipd.sock\"\n" + end + "\n"
-	if _, _, err := installSSHConfig(t.Context(), "debian", block); err != nil {
+	if _, _, err := installSSHConfig(t.Context(), "debian", block, testRemoteSocket, testLocalSocket); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 
@@ -947,9 +994,9 @@ func TestInstallSSHConfigPreservesConfigSymlink(t *testing.T) {
 		t.Fatalf("create config symlink: %v", err)
 	}
 
-	start, end := sshMarkers("debian")
-	block := start + "\nHost debian\n" + end + "\n"
-	path, changed, err := installSSHConfig(t.Context(), "debian", block)
+	start, _ := sshMarkers("debian")
+	block := testSSHBlock("debian")
+	path, changed, err := installSSHConfig(t.Context(), "debian", block, testRemoteSocket, testLocalSocket)
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -1000,8 +1047,7 @@ func TestInstallSSHConfigRefusesDanglingConfigSymlink(t *testing.T) {
 		t.Fatalf("create dangling symlink: %v", err)
 	}
 
-	start, end := sshMarkers("debian")
-	if _, _, err := installSSHConfig(t.Context(), "debian", start+"\nHost debian\n"+end+"\n"); err == nil {
+	if _, _, err := installSSHConfig(t.Context(), "debian", testSSHBlock("debian"), testRemoteSocket, testLocalSocket); err == nil {
 		t.Fatal("install accepted a dangling ~/.ssh/config symlink")
 	}
 	info, err := os.Lstat(configPath)
@@ -1020,8 +1066,7 @@ func TestInstallSSHConfigWritesRestrictivePermissions(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	start, end := sshMarkers("debian")
-	path, _, err := installSSHConfig(t.Context(), "debian", start+"\nHost debian\n"+end+"\n")
+	path, _, err := installSSHConfig(t.Context(), "debian", testSSHBlock("debian"), testRemoteSocket, testLocalSocket)
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -1070,7 +1115,7 @@ func TestSSHBlockScopesToTheUser(t *testing.T) {
 		t.Errorf("a user-qualified destination did not produce a Match block:\n%s", withUser)
 	}
 
-	bare, err := sshBlockFor("server", "alice", "/home/c/.clipd/socket", "/Users/c/.clipd.sock")
+	bare, err := sshBlockFor("server", "alice", testRemoteSocket, testLocalSocket)
 	if err != nil {
 		t.Fatalf("sshBlockFor: %v", err)
 	}
@@ -1205,9 +1250,8 @@ func TestSeveralHostsCoexist(t *testing.T) {
 
 	hosts := []string{"debian", "debian.local", "10.0.0.5"}
 	for _, h := range hosts {
-		start, end := sshMarkers(h)
-		block := start + "\nHost " + h + "\n  RemoteForward \"/home/c/.clipd/socket\" \"/Users/c/.clipd.sock\"\n" + end + "\n"
-		if _, _, err := installSSHConfig(t.Context(), h, block); err != nil {
+		block := testSSHBlock(h)
+		if _, _, err := installSSHConfig(t.Context(), h, block, testRemoteSocket, testLocalSocket); err != nil {
 			t.Fatalf("setup %s: %v", h, err)
 		}
 	}
@@ -1241,7 +1285,7 @@ func TestLegacyUnhostedBlockIsReplaced(t *testing.T) {
 
 	start, end := sshMarkers("debian")
 	block := start + "\nHost debian\n  RemoteForward \"/home/c/.clipd/new\" \"/Users/c/.clipd.sock\"\n" + end + "\n"
-	if _, _, err := installSSHConfig(t.Context(), "debian", block); err != nil {
+	if _, _, err := installSSHConfig(t.Context(), "debian", block, "/home/c/.clipd/new", "/Users/c/.clipd.sock"); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 
@@ -1418,10 +1462,10 @@ func TestSetupMigratesBareHostToAccountMatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := installSSHConfig(context.Background(), destination, block); err != nil {
+		if _, _, err := installSSHConfig(context.Background(), destination, block, "/home/"+account+"/.clipd/socket", "/local/socket"); err != nil {
 			t.Fatal(err)
 		}
-		if _, changed, err := installSSHConfig(context.Background(), destination, block); err != nil || changed {
+		if _, changed, err := installSSHConfig(context.Background(), destination, block, "/home/"+account+"/.clipd/socket", "/local/socket"); err != nil || changed {
 			t.Fatalf("repeat setup: changed=%v, err=%v", changed, err)
 		}
 	}

@@ -418,7 +418,9 @@ spelling you use: an alias and its full hostname need separate blocks.
 
 Setup scopes each forward to the account it connected to. Different accounts
 on the same server are configured separately. If an alias changes accounts,
-rerun setup.
+rerun setup. Put the host's `User` setting before its clipd block. Setup uses
+`ssh -G` when available to check that the expected forward applies, even when
+the block is unchanged. This cannot verify that sshd will create the socket.
 
 ### Commands over SSH
 
