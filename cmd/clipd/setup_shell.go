@@ -170,9 +170,9 @@ fi
 			// Each operand is reduced to an absolute -C directory and a ./basename.
 			// Prefixing operands prevents option injection while allowing multiple
 			// tar -C directives (a global -- would turn those into filenames).
-			// A slash separates complete basenames because none can contain it.
-			b.WriteString(`      _clipd_seen=/
-      _clipd_first=1
+			// Only operands start with ./, so literal equality against the built
+			// arguments ignores shell pattern options such as Bash's nocasematch.
+			b.WriteString(`      _clipd_first=1
       for _clipd_path in "$@"; do
         case $_clipd_path in (*'
 '*) command printf 'clipd drop: path contains a control character\n' >&2; return 1 ;; esac
@@ -182,15 +182,16 @@ fi
         while [ "${_clipd_path%/}" != "$_clipd_path" ]; do _clipd_path=${_clipd_path%/}; done
         _clipd_base=${_clipd_path##*/}
         case $_clipd_base in (''|.|..) command printf 'clipd drop: send a file or folder, not a filesystem root\n' >&2; return 1 ;; esac
-        case $_clipd_seen in (*"/$_clipd_base/"*)
-          command printf 'clipd drop: duplicate top-level name. Send these paths separately.\n' >&2
-          return 64 ;;
-        esac
-        _clipd_seen=$_clipd_seen$_clipd_base/
         case $_clipd_path in (*/*) _clipd_parent=${_clipd_path%/*}; [ -n "$_clipd_parent" ] || _clipd_parent=/ ;; (*) _clipd_parent=. ;; esac
         case $_clipd_parent in (/*|./*|../*|.) ;; (*) _clipd_parent=./$_clipd_parent ;; esac
         _clipd_parent=$(command -p sh -c 'CDPATH=; command cd -P "$1" && command pwd -P' sh "$_clipd_parent") || return 1
         if [ "$_clipd_first" = 1 ]; then set --; _clipd_first=0; fi
+        for _clipd_arg in "$@"; do
+          if [ "$_clipd_arg" = "./$_clipd_base" ]; then
+            command printf 'clipd drop: duplicate top-level name. Send these paths separately.\n' >&2
+            return 64
+          fi
+        done
         set -- "$@" -C "$_clipd_parent" "./$_clipd_base"
       done
 `)

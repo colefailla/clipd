@@ -233,6 +233,20 @@ func TestDuplicateDropNamesFailBeforeTransport(t *testing.T) {
 			}
 		})
 	}
+	t.Run("case-sensitive names with Bash nocasematch", func(t *testing.T) {
+		bash, err := exec.LookPath("bash")
+		if err != nil {
+			t.Skip("bash unavailable")
+		}
+		if err := os.Mkdir(filepath.Join(dir, "Photos"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(bash, "-c", "set -u\nshopt -s nocasematch\n"+block+"\nclipd drop a/photos Photos\n")
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("distinct names rejected: %s, %v", out, err)
+		}
+	})
 }
 
 func TestClientRejectsAmbiguousReplies(t *testing.T) {
