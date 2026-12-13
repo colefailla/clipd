@@ -423,7 +423,10 @@ Setup scopes each forward to the account it connected to. Different accounts
 on the same server are configured separately. If an alias changes accounts,
 rerun setup. Put the host's `User` setting before its clipd block. Setup uses
 `ssh -G` when available to check that the expected forward applies, even when
-the block is unchanged. This cannot verify that sshd will create the socket.
+the block is unchanged. If another forward points the same remote socket at
+a different target, setup leaves the local SSH config untouched. Remove or
+update the conflicting forward and rerun setup. This check cannot verify
+that sshd will create the socket.
 
 ### Commands over SSH
 

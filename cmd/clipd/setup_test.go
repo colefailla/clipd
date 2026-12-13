@@ -869,6 +869,19 @@ func TestInstallSSHConfigChecksEffectiveForward(t *testing.T) {
 			t.Fatalf("modified config: %q, %v", got, err)
 		}
 	}
+	conflict := "Host server\n  RemoteForward " + sshQuote(remote) + " /old\n"
+	for _, original := range []string{host + conflict, host + block + conflict} {
+		if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, changed, err := installSSHConfig(t.Context(), "server", block, remote, local)
+		if err == nil || changed || !strings.Contains(err.Error(), "conflicting RemoteForward") {
+			t.Fatalf("competing socket targets: changed=%v, err=%v", changed, err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != original {
+			t.Fatalf("modified config: %q, %v", got, err)
+		}
+	}
 	if err := os.WriteFile(path, []byte(host), 0600); err != nil {
 		t.Fatal(err)
 	}

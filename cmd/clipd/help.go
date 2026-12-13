@@ -40,7 +40,8 @@ are backed up to .clipd-backup files before the first change.
 name you use when connecting. If you connect by two names, set up both.
 For IPv6, use an SSH alias. Forwards match the connected account as well as
 the destination. Put the host's User setting before its clipd block and
-rerun setup if an alias changes accounts.
+rerun setup if an alias changes accounts. If setup reports a conflicting
+RemoteForward, check for another target for the same remote socket.
 
 Log out and reconnect afterwards to use the forward. Run setup again
 when you need to update the host's clipd function.

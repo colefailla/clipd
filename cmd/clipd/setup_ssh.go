@@ -228,7 +228,7 @@ func verifySSHConfig(ctx context.Context, content, destination, remoteSocket, lo
 	cmd := exec.CommandContext(ctx, "ssh", "-G", "-F", f.Name(), destination)
 	stderr := &capWriter{max: maxProbeOutput}
 	cmd.Stderr = stderr
-	stdout := &capWriter{max: maxProbeOutput}
+	stdout := &capWriter{max: maxProbeOutput + 1}
 	cmd.Stdout = stdout
 	if err := cmd.Run(); err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
@@ -240,13 +240,25 @@ func verifySSHConfig(ctx context.Context, content, destination, remoteSocket, lo
 		}
 		return fmt.Errorf("the generated SSH configuration would not parse: %s", msg)
 	}
-	// ssh -G prints expanded, unquoted paths, which may contain spaces.
-	want := "remoteforward " + remoteSocket + " " + localSocket
-	if strings.Contains("\n"+stdout.String(), "\n"+want+"\n") {
-		return nil
-	}
-	if stdout.b.Len() == maxProbeOutput {
+	if stdout.b.Len() > maxProbeOutput {
 		return fmt.Errorf("ssh -G output for %s was too large to verify the clipd forward", destination)
+	}
+	// ssh -G prints unquoted paths with spaces. Match the known socket prefix
+	// and check every target, even after finding the expected forward.
+	prefix := "remoteforward " + remoteSocket + " "
+	found := false
+	for line := range strings.SplitSeq(stdout.String(), "\n") {
+		target, ok := strings.CutPrefix(line, prefix)
+		if !ok {
+			continue
+		}
+		if target != localSocket {
+			return fmt.Errorf("conflicting RemoteForward for %s on %s. Remove or update the other forward for this socket", remoteSocket, destination)
+		}
+		found = true
+	}
+	if found {
+		return nil
 	}
 	return fmt.Errorf("ssh -G for %s did not include the expected clipd RemoteForward. Place the host's User setting before the clipd block and check ClearAllForwardings", destination)
 }
