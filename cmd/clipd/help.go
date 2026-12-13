@@ -51,7 +51,7 @@ Options:
 
 To remove the setup, delete the marked clipd blocks from your local SSH
 config and the host's shell startup file.
-See Troubleshooting in the README for connection and leftover-socket problems.`,
+See guides/troubleshooting.md for connection and leftover-socket problems.`,
 
 	"drop": `clipd drop [--no-progress] <file-or-folder> ...
 command | clipd drop --name <filename>
@@ -90,7 +90,7 @@ To run a drop over SSH without opening a shell first:
   ssh host 'bash -ic "clipd drop report.pdf"'
 
 Use zsh -ic on Zsh hosts. ssh -t alone does not load the interactive shell
-startup file. See the README for quoting and shell startup details.`,
+startup file. See guides/ssh.md for quoting and shell startup details.`,
 
 	"config": `clipd help config
 
