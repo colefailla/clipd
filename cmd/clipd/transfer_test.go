@@ -635,7 +635,7 @@ func TestClipboardReportsAFailedFileRead(t *testing.T) {
 			defer os.RemoveAll(dir)
 			socket := filepath.Join(dir, "socket")
 			fake := &clipboard.Fake{}
-			srv, err := server.New(server.Options{Clipboard: fake, DropDir: filepath.Join(dir, "received"), MaxPayload: 1024, MaxTransfer: 10 * time.Second})
+			srv, err := server.New(server.Options{Clipboard: fake, DropDir: filepath.Join(dir, "received"), MaxPayload: 1024, MaxDropBytes: int64(len("partial")), MaxTransfer: 10 * time.Second})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -659,7 +659,7 @@ func TestClipboardReportsAFailedFileRead(t *testing.T) {
 			if err := os.Mkdir(bin, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			fakeCat := "#!/bin/sh\nprintf partial\necho 'cat: report.txt: Input/output error' >&2\nexit 1\n"
+			fakeCat := "#!/bin/sh\nprintf '%s' \"${CLIPD_TEST_PARTIAL:-partial}\"\necho 'cat: report.txt: Input/output error' >&2\nexit 1\n"
 			if err := os.WriteFile(filepath.Join(bin, "cat"), []byte(fakeCat), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -674,7 +674,8 @@ func TestClipboardReportsAFailedFileRead(t *testing.T) {
 				t.Fatalf("clipboard = %q; the test no longer exercises a partial copy", got)
 			}
 
-			named := exec.Command(binary, "-c", "set -u\n"+shellFunction(client, socket, true)+"\nclipd drop --name data < report.txt\n")
+			script := "set -u\n" + shellFunction(client, socket, true) + "\nclipd drop --name data < report.txt\n"
+			named := exec.Command(binary, "-c", script)
 			named.Dir, named.Env = dir, command.Env
 			out, err = named.CombinedOutput()
 			if err == nil || !strings.Contains(string(out), "couldn't read all of stdin") || strings.Contains(string(out), "clipd: ok:") {
@@ -682,6 +683,18 @@ func TestClipboardReportsAFailedFileRead(t *testing.T) {
 			}
 			if got, err := os.ReadFile(filepath.Join(dir, "received", "data")); err != nil || string(got) != "partial" {
 				t.Fatalf("expected a partial file, got %q, %v", got, err)
+			}
+
+			// When the partial bytes exceed the limit, the daemon's rejection
+			// should reach the user without the client's internal read marker.
+			rejected := exec.Command(binary, "-c", script)
+			rejected.Dir = dir
+			rejected.Env = append(command.Env, "CLIPD_TEST_PARTIAL=too many bytes")
+			out, err = rejected.CombinedOutput()
+			msg := string(out)
+			if err == nil || !strings.Contains(msg, "clipd: error: drop exceeds max_drop_bytes") ||
+				strings.Contains(msg, "clipd-read-failed") || strings.Contains(msg, "partial file") || strings.Contains(msg, "clipd: ok:") {
+				t.Fatalf("lost daemon rejection: %v\n%s", err, out)
 			}
 		})
 	}
