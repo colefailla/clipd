@@ -147,6 +147,9 @@ Drops go to `~/Drop` on the receiving computer by default.
 - Files keep their names. If `report.pdf` exists, the new file becomes `report-1.pdf`.
 - Folders keep their structure. A second `photos` becomes `photos-1`; existing
   folders are never merged.
+- Each path in one drop must have a distinct top-level name. For example,
+  `clipd drop a/photos b/photos` fails before sending anything. Run
+  `clipd drop a/photos` and `clipd drop b/photos` separately instead.
 - Wildcards are expanded by your shell. `clipd drop photos/*` usually excludes
   hidden files; `clipd drop photos` sends the folder itself, including hidden files.
 - Symlinks, hard links, devices and other special files are skipped. The reply

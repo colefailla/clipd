@@ -63,6 +63,9 @@ configured drop folder (default: ~/Drop).
   clipd drop photos/*                 send the items matched by your shell
   journalctl -u nginx | clipd drop --name nginx.log
 
+Send paths with the same top-level name in separate drops. For example,
+send a/photos and b/photos separately to receive photos and photos-1.
+
 Existing files are never overwritten. A second report.pdf arrives as
 report-1.pdf. clipd reports success after the receiving computer has saved
 the drop, so you can use:

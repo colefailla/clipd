@@ -60,6 +60,7 @@ var remoteHelp = []string{
 	"",
 	"Drops go to the receiving computer's configured drop directory",
 	"(default: ~/Drop). Folders keep their structure.",
+	"Send paths with the same top-level name in separate drops.",
 	"",
 	"Drops show progress in a terminal. Use --no-progress to hide it.",
 	"Run 'clipd status' on the receiving computer to see limits.",
@@ -169,27 +170,32 @@ fi
 			// Each operand is reduced to an absolute -C directory and a ./basename.
 			// Prefixing operands prevents option injection while allowing multiple
 			// tar -C directives (a global -- would turn those into filenames).
-			//
-			// The socket is checked before tar starts: once the transport is
-			// gone, tar's own write errors would bury the reason.
+			// A slash separates complete basenames because none can contain it.
+			b.WriteString(`      _clipd_seen=/
+      _clipd_first=1
+      for _clipd_path in "$@"; do
+        case $_clipd_path in (*'
+'*) command printf 'clipd drop: path contains a control character\n' >&2; return 1 ;; esac
+        if command printf '%s' "$_clipd_path" | LC_ALL=C command grep '[[:cntrl:]]' >/dev/null 2>&1; then
+          command printf 'clipd drop: path contains a control character\n' >&2; return 1
+        fi
+        while [ "${_clipd_path%/}" != "$_clipd_path" ]; do _clipd_path=${_clipd_path%/}; done
+        _clipd_base=${_clipd_path##*/}
+        case $_clipd_base in (''|.|..) command printf 'clipd drop: send a file or folder, not a filesystem root\n' >&2; return 1 ;; esac
+        case $_clipd_seen in (*"/$_clipd_base/"*)
+          command printf 'clipd drop: duplicate top-level name. Send these paths separately.\n' >&2
+          return 64 ;;
+        esac
+        _clipd_seen=$_clipd_seen$_clipd_base/
+        case $_clipd_path in (*/*) _clipd_parent=${_clipd_path%/*}; [ -n "$_clipd_parent" ] || _clipd_parent=/ ;; (*) _clipd_parent=. ;; esac
+        case $_clipd_parent in (/*|./*|../*|.) ;; (*) _clipd_parent=./$_clipd_parent ;; esac
+        _clipd_parent=$(command -p sh -c 'CDPATH=; command cd -P "$1" && command pwd -P' sh "$_clipd_parent") || return 1
+        if [ "$_clipd_first" = 1 ]; then set --; _clipd_first=0; fi
+        set -- "$@" -C "$_clipd_parent" "./$_clipd_base"
+      done
+`)
 			b.WriteString(indent(staleSocketScript(client)+staleSocketReport, "      "))
 			b.WriteString(`      _clipd_reply=$(
-        _clipd_first=1
-        for _clipd_path in "$@"; do
-          case $_clipd_path in (*'
-'*) command printf 'clipd drop: path contains a control character\n' >&2; exit 3 ;; esac
-          if command printf '%s' "$_clipd_path" | LC_ALL=C command grep '[[:cntrl:]]' >/dev/null 2>&1; then
-            command printf 'clipd drop: path contains a control character\n' >&2; exit 3
-          fi
-          while [ "${_clipd_path%/}" != "$_clipd_path" ]; do _clipd_path=${_clipd_path%/}; done
-          _clipd_base=${_clipd_path##*/}
-          case $_clipd_base in (''|.|..) command printf 'clipd drop: send a file or folder, not a filesystem root\n' >&2; exit 3 ;; esac
-          case $_clipd_path in (*/*) _clipd_parent=${_clipd_path%/*}; [ -n "$_clipd_parent" ] || _clipd_parent=/ ;; (*) _clipd_parent=. ;; esac
-          case $_clipd_parent in (/*|./*|../*|.) ;; (*) _clipd_parent=./$_clipd_parent ;; esac
-          _clipd_parent=$(command -p sh -c 'CDPATH=; command cd -P "$1" && command pwd -P' sh "$_clipd_parent") || exit 3
-          if [ "$_clipd_first" = 1 ]; then set --; _clipd_first=0; fi
-          set -- "$@" -C "$_clipd_parent" "./$_clipd_base"
-        done
         {
           command printf 'clipd:magic:v1\n{"type":"drop-stream-v2","progress":%s}\n' "$_clipd_progress"
           if COPYFILE_DISABLE=1 command tar cf - "$@"; then
@@ -262,17 +268,13 @@ clipd-read-failed')
 	// behind; anything else is reported without touching the socket.
 	b.WriteString(`  if [ "$_clipd_client" -ne 0 ] || [ -z "$_clipd_reply" ]; then
 `)
-	b.WriteString(indent(`if [ "$_clipd_client" -ne 3 ]; then
-`+indent(staleSocketScript(client)+staleSocketReport, "  ")+`fi
-`, "    "))
+	b.WriteString(indent(staleSocketScript(client)+staleSocketReport, "    "))
 	b.WriteString(`    if [ -n "$_clipd_reply" ]; then command printf '%s\n' "$_clipd_reply"; fi
-    if [ "$_clipd_client" -ne 3 ]; then
-      command printf 'clipd: could not confirm the %s.\n' "$_clipd_operation" >&2
-      if [ "$_clipd_operation" = drop ]; then
-        command printf 'Files may have arrived. Check the destination before retrying.\n' >&2
-      fi
-      command printf "Run 'clipd status' on the receiving computer.\n" >&2
+    command printf 'clipd: could not confirm the %s.\n' "$_clipd_operation" >&2
+    if [ "$_clipd_operation" = drop ]; then
+      command printf 'Files may have arrived. Check the destination before retrying.\n' >&2
     fi
+    command printf "Run 'clipd status' on the receiving computer.\n" >&2
     return 1
   fi
 `)

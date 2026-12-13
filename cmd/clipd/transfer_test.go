@@ -193,6 +193,48 @@ func TestNamedInputDoesNotRequireTar(t *testing.T) {
 	}
 }
 
+func TestDuplicateDropNamesFailBeforeTransport(t *testing.T) {
+	dir, err := os.MkdirTemp("", "clipd-names-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "socket")
+	ln, err := server.Listen(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	for _, parent := range []string{"a", "b"} {
+		if err := os.MkdirAll(filepath.Join(dir, parent, "photos"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, parent, "a [1]*"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	block := shellFunction(fakeTransport("sh -c 'touch called; cat >/dev/null; echo clipd: ok: dropped'"), socket, true)
+	for _, shell := range []string{"sh", "dash", "bash", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			binary, err := exec.LookPath(shell)
+			if err != nil {
+				t.Skip("shell unavailable")
+			}
+			for _, args := range []string{"a/photos b/photos//", "'a/a [1]*' a/photos 'b/a [1]*'"} {
+				cmd := exec.Command(binary, "-c", "set -u\n"+block+"\nclipd drop "+args)
+				cmd.Dir = dir
+				out, err := cmd.CombinedOutput()
+				if err == nil || !strings.Contains(string(out), "duplicate top-level name") {
+					t.Fatalf("drop %s: %s, %v", args, out, err)
+				}
+				if _, err := os.Stat(filepath.Join(dir, "called")); !os.IsNotExist(err) {
+					t.Fatalf("transport ran for duplicate operands: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestClientRejectsAmbiguousReplies(t *testing.T) {
 	dir, err := os.MkdirTemp("", "clipd-reply-")
 	if err != nil {
