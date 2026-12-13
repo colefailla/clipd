@@ -165,8 +165,9 @@ If a transfer is interrupted or its result cannot be confirmed, check the
 destination before retrying. Files may have arrived, and a crash during
 publication can leave only some of the files in place.
 
-`--name` saves stdin as one file. In a pipeline, clipd cannot detect failure in
-the preceding command; use `set -o pipefail` in Bash or Zsh if you need that
+`--name` saves stdin as one file. If clipd itself fails to read stdin, it exits
+with an error and a partial file may have arrived. In a pipeline, clipd cannot
+detect failure in the preceding command. Use `set -o pipefail` in Bash or Zsh if you need that
 reflected in the pipeline's exit status. Slow or silent producers are allowed
 within the transfer time limit.
 

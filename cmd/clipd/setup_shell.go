@@ -155,9 +155,9 @@ fi
 		// escapes have to be escaped here. Everything else the daemon rejects.
 		b.WriteString(`      _clipd_esc=$(command printf '%s' "$_clipd_name" | command sed 's/\\/\\\\/g; s/"/\\"/g') || return 1
 `)
-		fmt.Fprintf(&b, "      if _clipd_reply=$( { command printf 'clipd:magic:v1\\n{\"type\":\"drop\",\"name\":\"%%s\",\"progress\":%%s}\\n' \"$_clipd_esc\" \"$_clipd_progress\"; command cat; } | command %s | ", client.send)
+		fmt.Fprintf(&b, "      if _clipd_reply=$( { { command printf 'clipd:magic:v1\\n{\"type\":\"drop\",\"name\":\"%%s\",\"progress\":%%s}\\n' \"$_clipd_esc\" \"$_clipd_progress\"; command cat || command printf 'clipd-read-failed\\n' >&3; } | command %s | ", client.send)
 		b.WriteString(shellReplyReader)
-		b.WriteString(" ); then :; else _clipd_client=$?; fi\n")
+		b.WriteString("; } 3>&1 ); then :; else _clipd_client=$?; fi\n")
 		b.WriteString(`    else
       if [ $# -eq 0 ]; then
         command printf 'clipd drop: no files given.\n' >&2
@@ -235,21 +235,28 @@ fi
 	fmt.Fprintf(&b, "    if _clipd_reply=$( { { command cat -- \"$@\" || command printf 'clipd-read-failed\\n' >&3; } | command %s | ", client.send)
 	b.WriteString(shellReplyReader)
 	b.WriteString("; } 3>&1 ); then :; else _clipd_client=$?; fi\n")
-	b.WriteString(`    case $_clipd_reply in
-      (*clipd-read-failed*)
-        _clipd_reply=$(command printf '%s\n' "$_clipd_reply" | command sed '/^clipd-read-failed$/d')
-        case $_clipd_reply in
-          ('clipd: ok: '*)
-            command printf "clipd: couldn't read all the files. The clipboard may contain a partial copy.\n" >&2
-            return 1 ;;
-        esac ;;
-    esac
-  else
+	b.WriteString(`  else
 `)
 	fmt.Fprintf(&b, "    if _clipd_reply=$(command %s | ", client.send)
 	b.WriteString(shellReplyReader)
 	b.WriteString(" ); then :; else _clipd_client=$?; fi\n")
 	b.WriteString(`  fi
+  # fd 3 carries a separate line, which can arrive before or after the reply.
+  case $_clipd_reply in
+    ('clipd-read-failed'|'clipd-read-failed
+'*|*'
+clipd-read-failed')
+      _clipd_reply=$(command printf '%s\n' "$_clipd_reply" | command sed '/^clipd-read-failed$/d')
+      case $_clipd_reply in
+        ('clipd: ok: '*)
+          if [ "$_clipd_operation" = drop ]; then
+            command printf "clipd: couldn't read all of stdin. A partial file may have been saved.\n" >&2
+          else
+            command printf "clipd: couldn't read all the files. The clipboard may contain a partial copy.\n" >&2
+          fi
+          return 1 ;;
+      esac ;;
+  esac
 `)
 	// A transport failure with a refused connection is a socket sshd left
 	// behind; anything else is reported without touching the socket.

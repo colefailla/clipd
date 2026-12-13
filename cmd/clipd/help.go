@@ -71,6 +71,9 @@ the drop, so you can use:
 Symlinks and other special files are skipped, never followed.
 The reply tells you how many were skipped.
 
+If clipd fails to read stdin for --name, it reports an error. A partial file
+may have arrived. Check the destination before retrying.
+
 Drops show progress in a terminal. Use --no-progress to hide it.
 
 Default limits: 256 MiB and 256 files per drop, 30 minutes per transfer.

@@ -186,7 +186,7 @@ func TestNamedInputDoesNotRequireTar(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	block := shellFunction(fakeTransport(`printf 'clipd: ok: dropped\n'`), filepath.Join(dir, "socket"), false)
+	block := shellFunction(fakeTransport(`sh -c 'cat >/dev/null && echo "clipd: ok: dropped"'`), filepath.Join(dir, "socket"), false)
 	out, err := exec.Command("sh", "-c", block+"\nprintf payload | clipd drop --name report.txt\n").CombinedOutput()
 	if err != nil {
 		t.Fatalf("named input required tar: %s, %v", out, err)
@@ -616,6 +616,16 @@ func TestClipboardReportsAFailedFileRead(t *testing.T) {
 			}
 			if got := string(fake.Data()); got != "partial" {
 				t.Fatalf("clipboard = %q; the test no longer exercises a partial copy", got)
+			}
+
+			named := exec.Command(binary, "-c", "set -u\n"+shellFunction(client, socket, true)+"\nclipd drop --name data < report.txt\n")
+			named.Dir, named.Env = dir, command.Env
+			out, err = named.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "couldn't read all of stdin") || strings.Contains(string(out), "clipd: ok:") {
+				t.Fatalf("partial named drop: %v\n%s", err, out)
+			}
+			if got, err := os.ReadFile(filepath.Join(dir, "received", "data")); err != nil || string(got) != "partial" {
+				t.Fatalf("expected a partial file, got %q, %v", got, err)
 			}
 		})
 	}
