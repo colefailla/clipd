@@ -106,6 +106,24 @@ func TestGeneratedClientStreamsToRealReceiver(t *testing.T) {
 							t.Fatalf("missing %s: %v", name, err)
 						}
 					}
+					// A logical cd would collapse current/.. before following the symlink.
+					if err := os.Symlink("author/book title", filepath.Join(dir, "current")); err != nil {
+						t.Fatal(err)
+					}
+					for name, body := range map[string]string{"author/report": "intended", "report": "wrong"} {
+						if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					send := exec.CommandContext(ctx, binary, "-c", block+"\nclipd drop current/../report\n")
+					send.Dir = dir
+					if out, err := send.CombinedOutput(); err != nil {
+						t.Fatalf("drop through symlink: %s, %v", out, err)
+					}
+					if got, err := os.ReadFile(filepath.Join(destination, "report")); err != nil || string(got) != "intended" {
+						t.Fatalf("received report = %q, %v", got, err)
+					}
+
 					failed := exec.CommandContext(ctx, binary, "-c", block+"\nclipd drop 'author/book title/audio.m4b' missing\n")
 					failed.Dir = dir
 					output, err := failed.CombinedOutput()

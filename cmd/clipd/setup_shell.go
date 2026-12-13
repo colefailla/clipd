@@ -186,7 +186,7 @@ fi
           case $_clipd_base in (''|.|..) command printf 'clipd drop: send a file or folder, not a filesystem root\n' >&2; exit 3 ;; esac
           case $_clipd_path in (*/*) _clipd_parent=${_clipd_path%/*}; [ -n "$_clipd_parent" ] || _clipd_parent=/ ;; (*) _clipd_parent=. ;; esac
           case $_clipd_parent in (/*|./*|../*|.) ;; (*) _clipd_parent=./$_clipd_parent ;; esac
-          _clipd_parent=$(command -p sh -c 'CDPATH=; command cd "$1" && command pwd -P' sh "$_clipd_parent") || exit 3
+          _clipd_parent=$(command -p sh -c 'CDPATH=; command cd -P "$1" && command pwd -P' sh "$_clipd_parent") || exit 3
           if [ "$_clipd_first" = 1 ]; then set --; _clipd_first=0; fi
           set -- "$@" -C "$_clipd_parent" "./$_clipd_base"
         done
